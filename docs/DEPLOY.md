@@ -7,7 +7,8 @@ CD: cada `git push` dispara un deploy automático.
 - `develop` → **staging** (branch deploy)
 - Pull Requests → deploy preview temporal
 
-El dominio + email quedan en **SiteGround** (los MX NO se tocan nunca).
+El DNS está en **Cloudflare**; el correo entrante, en Cloudflare Email Routing (los MX NO se tocan nunca).
+SiteGround ya no se usa: su servidor de correo (`mail.noatechsolutions.com`) no existe más.
 
 ---
 
@@ -40,7 +41,7 @@ Netlify buildea el branch deploy de `develop`. "Deployed in Xs" = OK; "Failed" =
 
 Abrir la URL del branch deploy (`develop--<site>.netlify.app`) y probar:
 - Home y `/servicios/diseno-web` cargan.
-- Formulario de contacto: enviar prueba → debe llegar a `contact@noatechsolutions.com`.
+- Formulario de contacto: enviar prueba → debe llegar al buzón de `CONTACT_INBOX`.
 
 ### 4. Promover a producción
 
@@ -62,15 +63,57 @@ En Netlify, deploy de `main` en estado **Published**. Probar la URL de prod + el
 
 Cargadas en el panel de Netlify, NO en el repo. Scope: same value for all deploy contexts.
 
-| Variable | Secret | Nota |
+| Variable | Secret | Obligatoria | Nota |
+|---|---|---|---|
+| `SMTP_HOST` | no | sí | `smtp.gmail.com` |
+| `SMTP_PORT` | no | no | Default `465` (SSL). `587` = STARTTLS |
+| `SMTP_USER` | no | sí | La cuenta de Gmail de la casa (`<cuenta>@gmail.com`) |
+| `SMTP_PASS` | **sí** | sí | **App Password** de esa cuenta (Google → Seguridad → Contraseñas de aplicaciones; requiere verificación en 2 pasos). No es la contraseña normal |
+| `CONTACT_INBOX` | no | sí | Buzón que recibe los mensajes del formulario (hoy, el mismo Gmail). **No hay default**: sin ella el form responde 503 |
+| `MAIL_FROM` | no | no | Remitente. Ausente → `NoaTechSolutions <SMTP_USER>`. Con Gmail tiene que ser la misma cuenta o un alias verificado |
+| `CONTACT_HEALTH_TOKEN` | **sí** | no | Token del chequeo de salud. Ausente → `/api/contact/health` responde 404. Mismo valor en el secret de GitHub (ver abajo) |
+| `UPSTASH_REDIS_REST_URL` | no | sí | rate-limit del form |
+| `UPSTASH_REDIS_REST_TOKEN` | **sí** | sí | rate-limit del form |
+| `NEXT_PUBLIC_CRISP_ID` | no | no | chat (público, se embebe en build) |
+
+> **Este repo es público:** las direcciones reales (destino y cuenta que envía) van SOLO en el panel,
+> nunca en el código ni en estos docs.
+>
+> **Cambiar una variable no alcanza:** Netlify las toma en el próximo deploy. Después de cambiarlas,
+> Deploys → **Trigger deploy** → *Deploy site*.
+
+### Qué pasa si algo falla (formulario)
+
+| Síntoma | Respuesta | Log (Netlify → Logs → Functions, buscar `[contact]`) |
 |---|---|---|
-| `SMTP_HOST` | no | `mail.noatechsolutions.com` |
-| `SMTP_PORT` | no | `465` (SSL) |
-| `SMTP_USER` | no | `noreply@noatechsolutions.com` |
-| `SMTP_PASS` | **sí** | password del buzón `noreply@` |
-| `UPSTASH_REDIS_REST_URL` | no | rate-limit del form |
-| `UPSTASH_REDIS_REST_TOKEN` | **sí** | rate-limit del form |
-| `NEXT_PUBLIC_CRISP_ID` | no | chat (público, se embebe en build) |
+| Falta una variable obligatoria, o `SMTP_PORT` no es un puerto | 503 | `[contact] configuración incompleta` + `faltan: [nombres]` |
+| Una variable tiene un valor mal formado (p. ej. URL de Upstash) | 500 | `[contact] fallo el envío` con `stage: "ratelimit"`, `name`, `code`, `cause` y un mensaje fijo (el crudo podría repetir el valor) |
+| Falla el aviso al buzón (SMTP caído, login rechazado) | 500 | `stage: "aviso"`, `code` (p. ej. `EAUTH`) y el mensaje del servidor, con correos y URLs enmascarados |
+| Falla solo la confirmación al visitante | **200** (el mensaje ya llegó) | `stage: "confirmacion"` |
+| Falla Upstash | 500 | `stage: "ratelimit"` |
+
+> 500 = el servidor SMTP rechazó el aviso o no confirmó haberlo recibido. Como en todo SMTP, si la
+> confirmación se pierde en la red el mensaje pudo haber llegado igual. Los tiempos del SMTP y de
+> Upstash son los de sus librerías: acortarlos puede dar "error" por un mensaje entregado. Si el SMTP
+> se cuelga, la función corta a los 10 s de Netlify sin log, y lo detecta el chequeo diario.
+
+### Chequeo de salud y monitor diario
+
+- `GET /api/contact/health` con la cabecera `x-health-token: <CONTACT_HEALTH_TOKEN>` valida la configuración
+  y el login SMTP, **sin enviar correo**: `200 {ok:true}` o `503 {ok:false, stage:"config"|"smtp"}`.
+  No prueba Upstash: un token de Upstash revocado no lo detecta.
+  Sin token válido: 404.
+- `.github/workflows/monitor-formulario.yml` lo llama todos los días (y a mano desde Actions →
+  *Run workflow*). Si no da 200, el job falla y GitHub avisa por correo.
+- Configurar: generar un token largo al azar, cargarlo en Netlify (`CONTACT_HEALTH_TOKEN`) y en
+  GitHub → Settings → Secrets and variables → Actions (`CONTACT_HEALTH_TOKEN`).
+
+```bash
+# El token va por stdin, no en los argumentos del proceso.
+printf 'x-health-token: %s\n' "$TOKEN" | curl -s -H @- https://noatechsolutions.com/api/contact/health
+```
+
+Pruebas de la lógica del formulario (config, token, enmascarado): `npm test`.
 
 `NEXT_PUBLIC_ENV` la setea `netlify.toml` por contexto. `NODE_VERSION=22` también. NO cargar `LINEAR_API_KEY` (solo dev local).
 
@@ -80,10 +123,13 @@ Cargadas en el panel de Netlify, NO en el repo. Scope: same value for all deploy
 
 Netlify → Deploys → elegir un deploy anterior "Published" → **Publish deploy**. Revierte al instante sin tocar git. Después, arreglar en código y repetir el flujo.
 
+Si se revierte a un deploy anterior al chequeo de salud, el monitor diario va a fallar con 404: desactivarlo
+(Actions → *Monitor · formulario de contacto* → *Disable workflow*) hasta volver a publicar.
+
 ---
 
 ## Pendientes / mejoras post-launch
 
-- Migrar email a **Resend** cuando haya presupuesto (plan Pro para 2º dominio). Reemplaza el transporte SMTP en `app/api/contact/route.ts`.
+- Migrar el envío a un servicio transaccional (p. ej. Resend) si hace falta remitente con el dominio propio. El transporte es SMTP genérico: es cambiar variables, no código.
 - Base de **Upstash separada para staging** (hoy staging comparte contador de rate-limit con prod).
 - Convertir los `<img>` del slider antes/después (`diseno-web-showcase.tsx`) a `next/image` (warnings de LCP).

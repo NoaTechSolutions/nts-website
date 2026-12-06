@@ -7,6 +7,7 @@
     "build": "next build",
     "start": "next start --port 3006",
     "lint": "eslint",
+    "test": "node --test \"lib/contact/*.test.mjs\"",
     "linear:setup": "npx tsx scripts/linear-setup.ts",
     "linear:done": "npx tsx scripts/linear-done.ts",
     "linear:move": "npx tsx scripts/linear-move.ts"

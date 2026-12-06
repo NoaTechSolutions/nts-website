@@ -1,0 +1,41 @@
+# Monitor diario del formulario de contacto.
+# Llama a /api/contact/health en producción: valida la configuración y el login
+# SMTP sin enviar correo. Si no responde 200, el job falla y GitHub avisa por
+# correo. Existe porque el formulario estuvo caído sin que nadie se enterara.
+#
+# Requiere el secret CONTACT_HEALTH_TOKEN (mismo valor que la variable de Netlify).
+# Ojo: GitHub desactiva los workflows programados tras 60 días sin actividad
+# en el repo; si pasa, reactivarlo desde la pestaña Actions.
+name: Monitor · formulario de contacto
+
+on:
+  schedule:
+    - cron: "17 14 * * *" # todos los días, 14:17 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  salud:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Chequeo de salud del formulario
+        env:
+          TOKEN: ${{ secrets.CONTACT_HEALTH_TOKEN }}
+          URL: https://noatechsolutions.com/api/contact/health
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::error::Falta el secret CONTACT_HEALTH_TOKEN"
+            exit 1
+          fi
+          # El token va por stdin (-H @-), no en los argumentos del proceso.
+          code=$(printf 'x-health-token: %s\n' "$TOKEN" | curl -sS -o body.json -w '%{http_code}' \
+            --max-time 30 --retry 2 -H @- "$URL") || code="000"
+          # Solo el código y la etapa, nunca el cuerpo crudo.
+          stage=$(grep -oE '"stage":"[a-z]+"' body.json 2>/dev/null | head -1 || true)
+          echo "HTTP $code ${stage}"
+          if [ "$code" != "200" ]; then
+            echo "::error::El formulario de contacto no está sano (HTTP $code). Revisar los Function logs de Netlify: buscar [contact]."
+            exit 1
+          fi
