@@ -60,23 +60,37 @@ export function ResizableNavbarDemo() {
   // Al llegar con `#contacto-form` desde otra página, la sección todavía no
   // existe: en la home se renderiza en el cliente después de cargar, así que el
   // navegador no encuentra el destino y la página queda arriba. Se espera a que
-  // aparezca (hasta 8 s) y se desplaza hasta ella.
+  // aparezca (hasta 8 s) y se desplaza hasta ella. Si mientras tanto el
+  // visitante fue a otro lado (cambió el `#`), deja de esperar: nunca se le
+  // fuerza el scroll. El primer intento va en el cuadro siguiente para no
+  // pelear con el reinicio de scroll de Lenis al cambiar de página.
   useEffect(() => {
-    if (window.location.hash !== `#${CONTACT_FORM_ID}`) return;
-    const scrollToForm = () => {
+    const hash = `#${CONTACT_FORM_ID}`;
+    if (window.location.hash !== hash) return;
+    let observer: MutationObserver | undefined;
+    let timer: number | undefined;
+    const stop = () => {
+      observer?.disconnect();
+      window.clearTimeout(timer);
+    };
+    // true = terminó (se desplazó, o ya no corresponde hacerlo)
+    const tryScroll = () => {
+      if (window.location.hash !== hash) return true;
       const el = document.getElementById(CONTACT_FORM_ID);
       if (el) el.scrollIntoView();
       return Boolean(el);
     };
-    if (scrollToForm()) return;
-    const observer = new MutationObserver(() => {
-      if (scrollToForm()) observer.disconnect();
+    const frame = window.requestAnimationFrame(() => {
+      if (tryScroll()) return;
+      observer = new MutationObserver(() => {
+        if (tryScroll()) stop();
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+      timer = window.setTimeout(stop, 8000);
     });
-    observer.observe(document.body, { childList: true, subtree: true });
-    const timer = window.setTimeout(() => observer.disconnect(), 8000);
     return () => {
-      observer.disconnect();
-      window.clearTimeout(timer);
+      window.cancelAnimationFrame(frame);
+      stop();
     };
   }, [pathname]);
 
