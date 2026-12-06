@@ -279,11 +279,15 @@ export function NavbarButton({
   variant,
   className = "",
   onClick,
+  href,
 }: {
   children: ReactNode;
   variant: "primary" | "secondary";
   className?: string;
-  onClick?: MouseEventHandler<HTMLButtonElement>;
+  onClick?: MouseEventHandler<HTMLElement>;
+  // Con `href` se renderiza como enlace (igual que los demás CTA de contacto,
+  // `<a href="#contacto-form">`); sin él, como botón.
+  href?: string;
 }) {
   const { isScrolled } = useContext(NavbarContext);
 
@@ -293,12 +297,18 @@ export function NavbarButton({
 
   const secondary = "border border-[rgba(255,153,0,0.35)] bg-[rgba(255,153,0,0.06)] text-[#ff9900]";
 
+  const classes = `${base} ${variant === "secondary" ? secondary : ""} ${className}`.trim();
+
+  if (href) {
+    return (
+      <a href={href} onClick={onClick} className={classes}>
+        {children}
+      </a>
+    );
+  }
+
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`${base} ${variant === "secondary" ? secondary : ""} ${className}`.trim()}
-    >
+    <button type="button" onClick={onClick} className={classes}>
       {children}
     </button>
   );
@@ -377,7 +387,7 @@ export function MobileNavToggle({
   );
 }
 
-export function MobileNavContactButton({ label }: { label: string }) {
+export function MobileNavContactButton({ label, href }: { label: string; href: string }) {
   const { isScrolled } = useContext(NavbarContext);
 
   if (!isScrolled) {
@@ -385,12 +395,12 @@ export function MobileNavContactButton({ label }: { label: string }) {
   }
 
   return (
-    <button
-      type="button"
+    <a
+      href={href}
       className="inline-flex h-11 items-center justify-center rounded-[14px] bg-[#0400f0] px-4 font-[var(--font-body)] text-sm font-medium text-white transition-colors hover:bg-[#15367e]"
     >
       {label}
-    </button>
+    </a>
   );
 }
 
