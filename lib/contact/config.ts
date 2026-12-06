@@ -40,8 +40,9 @@ export function readContactConfig(env: ContactEnv): ConfigResult {
   const missing = REQUIRED_ENV.filter((name) => value(env, name) === "");
 
   // Puerto 465 = SSL implícito (secure), 587 = STARTTLS.
-  const rawPort = value(env, "SMTP_PORT");
-  const port = rawPort === "" ? 465 : Number(rawPort);
+  // Ausente → 465. Presente pero vacía → error: antes eso terminaba en el
+  // puerto por defecto de nodemailer (587) sin aviso.
+  const port = env.SMTP_PORT === undefined ? 465 : Number(value(env, "SMTP_PORT") || NaN);
   if (!Number.isInteger(port) || port <= 0 || port > 65535) missing.push("SMTP_PORT");
 
   if (missing.length > 0) return { ok: false, missing };

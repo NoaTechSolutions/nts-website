@@ -66,7 +66,7 @@ Cargadas en el panel de Netlify, NO en el repo. Scope: same value for all deploy
 | Variable | Secret | Obligatoria | Nota |
 |---|---|---|---|
 | `SMTP_HOST` | no | sí | `smtp.gmail.com` |
-| `SMTP_PORT` | no | no | Default `465` (SSL). `587` = STARTTLS |
+| `SMTP_PORT` | no | no | Sin cargar → `465` (SSL). `587` = STARTTLS. Cargada pero vacía = error de configuración (503) |
 | `SMTP_USER` | no | sí | La cuenta de Gmail de la casa (`<cuenta>@gmail.com`) |
 | `SMTP_PASS` | **sí** | sí | **App Password** de esa cuenta (Google → Seguridad → Contraseñas de aplicaciones; requiere verificación en 2 pasos). No es la contraseña normal |
 | `CONTACT_INBOX` | no | sí | Buzón que recibe los mensajes del formulario (hoy, el mismo Gmail). **No hay default**: sin ella el form responde 503 |
@@ -86,16 +86,18 @@ Cargadas en el panel de Netlify, NO en el repo. Scope: same value for all deploy
 
 | Síntoma | Respuesta | Log (Netlify → Logs → Functions, buscar `[contact]`) |
 |---|---|---|
-| Falta una variable obligatoria, o `SMTP_PORT` no es un puerto | 503 | `[contact] configuración incompleta` + `faltan: [nombres]` |
+| Falta una variable obligatoria, o `SMTP_PORT` está vacía o no es un puerto | 503 | `[contact] configuración incompleta` + `faltan: [nombres]` |
 | Una variable tiene un valor mal formado (p. ej. URL de Upstash) | 500 | `[contact] fallo el envío` con `stage: "ratelimit"`, `name`, `code`, `cause` y un mensaje fijo (el crudo podría repetir el valor) |
-| Falla el aviso al buzón (SMTP caído, login rechazado) | 500 | `stage: "aviso"`, `code` (p. ej. `EAUTH`) y el mensaje del servidor, con correos y URLs enmascarados |
+| Falla el aviso al buzón (SMTP caído, login rechazado) | 500 | `stage: "aviso"`, `code` (p. ej. `EAUTH`), `responseCode` (535 = login, 550 = rechazo) y `command`. Nunca el mensaje crudo: puede citar el asunto con el nombre del visitante |
 | Falla solo la confirmación al visitante | **200** (el mensaje ya llegó) | `stage: "confirmacion"` |
 | Falla Upstash | 500 | `stage: "ratelimit"` |
 
-> 500 = el servidor SMTP rechazó el aviso o no confirmó haberlo recibido. Como en todo SMTP, si la
-> confirmación se pierde en la red el mensaje pudo haber llegado igual. Los tiempos del SMTP y de
-> Upstash son los de sus librerías: acortarlos puede dar "error" por un mensaje entregado. Si el SMTP
-> se cuelga, la función corta a los 10 s de Netlify sin log, y lo detecta el chequeo diario.
+> En `stage: "aviso"`, 500 = el SMTP rechazó el aviso o no confirmó haberlo recibido (si esa
+> confirmación se pierde en la red, el mensaje pudo llegar igual). Un 500 también puede venir de
+> `parse` o `ratelimit`. Los tiempos del SMTP y de Upstash son los de sus librerías: acortarlos puede
+> dar "error" por un mensaje entregado. Si el SMTP se cuelga, la función corta a los 10 s de Netlify
+> sin log. El chequeo diario detecta SMTP caído o login rechazado, **no** un servidor que acepta el
+> login y se cuelga después, ni un token de Upstash revocado.
 
 ### Chequeo de salud y monitor diario
 
@@ -113,7 +115,8 @@ Cargadas en el panel de Netlify, NO en el repo. Scope: same value for all deploy
 printf 'x-health-token: %s\n' "$TOKEN" | curl -s -H @- https://noatechsolutions.com/api/contact/health
 ```
 
-Pruebas de la lógica del formulario (config, token, enmascarado): `npm test`.
+Pruebas de la lógica del formulario (config, token, logs): `npm test`. Requiere Node ≥ 22.18 (importa
+`.ts` sin compilar).
 
 `NEXT_PUBLIC_ENV` la setea `netlify.toml` por contexto. `NODE_VERSION=22` también. NO cargar `LINEAR_API_KEY` (solo dev local).
 
@@ -124,7 +127,8 @@ Pruebas de la lógica del formulario (config, token, enmascarado): `npm test`.
 Netlify → Deploys → elegir un deploy anterior "Published" → **Publish deploy**. Revierte al instante sin tocar git. Después, arreglar en código y repetir el flujo.
 
 Si se revierte a un deploy anterior al chequeo de salud, el monitor diario va a fallar con 404: desactivarlo
-(Actions → *Monitor · formulario de contacto* → *Disable workflow*) hasta volver a publicar.
+(Actions → *Monitor · formulario de contacto* → *Disable workflow*) hasta volver a publicar. Al volver a
+publicar: *Enable workflow* y *Run workflow* a mano para confirmar que el monitor vuelve a dar verde.
 
 ---
 
