@@ -102,10 +102,11 @@ Cargadas en el panel de Netlify, NO en el repo. Scope: same value for all deploy
 ### Chequeo de salud y monitor diario
 
 - `GET /api/contact/health` con la cabecera `x-health-token: <CONTACT_HEALTH_TOKEN>` valida la configuración,
-  hace un `PING` a Upstash y prueba el login SMTP, **sin enviar correo**: `200 {ok:true}` o
+  escribe una clave en Upstash (`contact:health`, expira en 7 días) y prueba el login SMTP, **sin enviar correo**: `200 {ok:true}` o
   `503 {ok:false, stage:"config"|"redis"|"smtp"}`.
-- **El PING diario mantiene viva la base de Upstash.** Las bases gratuitas se borran tras **14 días sin
-  uso**; así se cayó el formulario en 2026. Si el monitor se desactiva por más de 14 días, la base puede
+- **La escritura diaria mantiene viva la base de Upstash.** Upstash archiva las bases gratuitas tras
+  14–30 días sin uso (la consola dice 14; la documentación, 30); así se cayó el formulario en 2026. Es una
+  escritura y no un PING porque, según informes públicos, el PING no cuenta como actividad. Si el monitor se desactiva por más de 14 días, la base puede
   borrarse: hay que crear otra y actualizar `UPSTASH_REDIS_REST_URL` y `UPSTASH_REDIS_REST_TOKEN`.
   Sin token válido: 404.
 - `.github/workflows/monitor-formulario.yml` lo llama todos los días (y a mano desde Actions →

@@ -8,11 +8,13 @@ import { createTransport } from "@/lib/contact/transport";
 
 // Chequeo de salud del formulario, para el monitor diario
 // (.github/workflows/monitor-formulario.yml). Verifica la configuración, que
-// Upstash responda y que el SMTP acepte el login, SIN enviar correo. Protegido por la cabecera
+// Upstash acepte una escritura y que el SMTP acepte el login, SIN enviar correo. Protegido por la cabecera
 // `x-health-token` (= CONTACT_HEALTH_TOKEN); sin token válido responde 404.
 export const dynamic = "force-dynamic";
 
 const NO_STORE = { "Cache-Control": "no-store" };
+// La clave del chequeo expira sola: no se acumula nada en la base.
+const HEALTH_KEY_TTL_S = 60 * 60 * 24 * 7;
 
 export async function GET(req: NextRequest) {
   if (!isHealthAuthorized(process.env.CONTACT_HEALTH_TOKEN, req.headers.get("x-health-token"))) {
@@ -25,14 +27,20 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: false, stage: "config" }, { status: 503, headers: NO_STORE });
   }
 
-  // Upstash: un PING diario. Sin él, cada envío responde 500 aunque el SMTP esté
-  // bien. Además mantiene viva la base gratuita, que Upstash borra tras 14 días
-  // sin uso (así se cayó el formulario en 2026).
+  // Upstash: una ESCRITURA diaria (SET con expiración). Si Upstash no responde,
+  // cada envío da 500 aunque el SMTP esté bien. Además mantiene viva la base
+  // gratuita, que Upstash archiva tras días sin uso (así se cayó el formulario
+  // en 2026). Es una escritura y no un PING porque, según informes públicos, el
+  // PING no cuenta como actividad; Upstash no documenta qué cuenta.
   // Plazos: 3 s + 6 s, por debajo de los 10 s de la función. Acá cortar la
   // espera está bien: es un chequeo, no un envío.
   try {
     const { url, token } = result.config.redis;
-    await withDeadline(new Redis({ url, token }).ping(), 3000, "redis");
+    await withDeadline(
+      new Redis({ url, token }).set("contact:health", new Date().toISOString(), { ex: HEALTH_KEY_TTL_S }),
+      3000,
+      "redis",
+    );
   } catch (err) {
     logContactFailure("redis", err);
     return NextResponse.json({ ok: false, stage: "redis" }, { status: 503, headers: NO_STORE });
