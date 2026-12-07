@@ -96,14 +96,17 @@ Cargadas en el panel de Netlify, NO en el repo. Scope: same value for all deploy
 > confirmación se pierde en la red, el mensaje pudo llegar igual). Un 500 también puede venir de
 > `parse` o `ratelimit`. Los tiempos del SMTP y de Upstash son los de sus librerías: acortarlos puede
 > dar "error" por un mensaje entregado. Si el SMTP se cuelga, la función corta a los 10 s de Netlify
-> sin log. El chequeo diario detecta SMTP caído o login rechazado, **no** un servidor que acepta el
-> login y se cuelga después, ni un token de Upstash revocado.
+> sin log. El chequeo diario detecta Upstash caído o borrado, y SMTP caído o con login rechazado.
+> **No** detecta un servidor SMTP que acepta el login y se cuelga después.
 
 ### Chequeo de salud y monitor diario
 
-- `GET /api/contact/health` con la cabecera `x-health-token: <CONTACT_HEALTH_TOKEN>` valida la configuración
-  y el login SMTP, **sin enviar correo**: `200 {ok:true}` o `503 {ok:false, stage:"config"|"smtp"}`.
-  No prueba Upstash: un token de Upstash revocado no lo detecta.
+- `GET /api/contact/health` con la cabecera `x-health-token: <CONTACT_HEALTH_TOKEN>` valida la configuración,
+  hace un `PING` a Upstash y prueba el login SMTP, **sin enviar correo**: `200 {ok:true}` o
+  `503 {ok:false, stage:"config"|"redis"|"smtp"}`.
+- **El PING diario mantiene viva la base de Upstash.** Las bases gratuitas se borran tras **14 días sin
+  uso**; así se cayó el formulario en 2026. Si el monitor se desactiva por más de 14 días, la base puede
+  borrarse: hay que crear otra y actualizar `UPSTASH_REDIS_REST_URL` y `UPSTASH_REDIS_REST_TOKEN`.
   Sin token válido: 404.
 - `.github/workflows/monitor-formulario.yml` lo llama todos los días (y a mano desde Actions →
   *Run workflow*). Si no da 200, el job falla y GitHub avisa por correo.

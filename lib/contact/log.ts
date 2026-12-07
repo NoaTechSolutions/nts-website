@@ -10,7 +10,7 @@
 // rechazado, 550 = mensaje rechazado), `command` y la causa de `fetch failed`.
 const SAFE_MESSAGE = "detalle omitido (puede traer datos del visitante o de configuración)";
 
-export type ContactStage = "parse" | "ratelimit" | "aviso" | "confirmacion" | "smtp";
+export type ContactStage = "parse" | "ratelimit" | "aviso" | "confirmacion" | "smtp" | "redis";
 
 export function failureDetails(stage: ContactStage, err: unknown) {
   const error = err instanceof Error ? err : new Error(String(err));
