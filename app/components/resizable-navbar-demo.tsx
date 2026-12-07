@@ -19,6 +19,10 @@ import { usePathname } from "next/navigation";
 import { useLanguage } from "./language-provider";
 import { translations } from "@/lib/i18n";
 
+// Páginas que renderizan <ContactSection /> (sección con id="contacto-form").
+const CONTACT_FORM_ID = "contacto-form";
+const PAGES_WITH_CONTACT_FORM = ["/", "/servicios/diseno-web"];
+
 export function ResizableNavbarDemo() {
   const { locale } = useLanguage();
   const t = translations[locale];
@@ -46,6 +50,49 @@ export function ResizableNavbarDemo() {
   ];
 
   const activeIndex = getActiveNavIndex(navItems, pathname);
+
+  // CTA de contacto del menú: lleva al formulario de la página si lo tiene, o
+  // al de la home si no. Mismo destino que los demás CTA (`#contacto-form`).
+  const contactHref = PAGES_WITH_CONTACT_FORM.includes(pathname)
+    ? `#${CONTACT_FORM_ID}`
+    : `/#${CONTACT_FORM_ID}`;
+
+  // Al llegar con `#contacto-form` desde otra página, la sección todavía no
+  // existe: en la home se renderiza en el cliente después de cargar, así que el
+  // navegador no encuentra el destino y la página queda arriba. Se espera a que
+  // aparezca (hasta 8 s) y se desplaza hasta ella. Si mientras tanto el
+  // visitante fue a otro lado (cambió el `#`), deja de esperar: nunca se le
+  // fuerza el scroll. El primer intento va en el cuadro siguiente para no
+  // pelear con el reinicio de scroll de Lenis al cambiar de página.
+  useEffect(() => {
+    const hash = `#${CONTACT_FORM_ID}`;
+    if (window.location.hash !== hash) return;
+    let observer: MutationObserver | undefined;
+    let timer: number | undefined;
+    const stop = () => {
+      observer?.disconnect();
+      window.clearTimeout(timer);
+    };
+    // true = terminó (se desplazó, o ya no corresponde hacerlo)
+    const tryScroll = () => {
+      if (window.location.hash !== hash) return true;
+      const el = document.getElementById(CONTACT_FORM_ID);
+      if (el) el.scrollIntoView();
+      return Boolean(el);
+    };
+    const frame = window.requestAnimationFrame(() => {
+      if (tryScroll()) return;
+      observer = new MutationObserver(() => {
+        if (tryScroll()) stop();
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+      timer = window.setTimeout(stop, 8000);
+    });
+    return () => {
+      window.cancelAnimationFrame(frame);
+      stop();
+    };
+  }, [pathname]);
 
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [openMobileSection, setOpenMobileSection] = useState<string | null>(null);
@@ -76,7 +123,9 @@ export function ResizableNavbarDemo() {
           <NavbarLogo />
           <NavItems items={navItems} activeIndex={activeIndex} />
           <div className="flex items-center gap-3 lg:justify-self-end">
-            <NavbarButton variant="primary">{t.nav.cta}</NavbarButton>
+            <NavbarButton variant="primary" href={contactHref}>
+              {t.nav.cta}
+            </NavbarButton>
           </div>
         </NavBody>
 
@@ -93,7 +142,7 @@ export function ResizableNavbarDemo() {
                 </div>
               </div>
               <div className="flex items-center gap-2 md:ml-auto">
-                <MobileNavContactButton label={t.nav.contact} />
+                <MobileNavContactButton label={t.nav.contact} href={contactHref} />
                 <MobileNavToggle
                   isOpen={isMobileMenuOpen}
                   onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
@@ -170,6 +219,7 @@ export function ResizableNavbarDemo() {
               )}
               <div className="flex w-full flex-col gap-4">
                 <NavbarButton
+                  href={contactHref}
                   onClick={() => setIsMobileMenuOpen(false)}
                   variant="primary"
                   className="w-full !border-[#ffb84d] !bg-[#ff9900] !text-white hover:!bg-[#f2a11a]"
