@@ -15,6 +15,7 @@ export const dynamic = "force-dynamic";
 const NO_STORE = { "Cache-Control": "no-store" };
 // La clave del chequeo expira sola: no se acumula nada en la base.
 const HEALTH_KEY_TTL_S = 60 * 60 * 24 * 7;
+const HEALTH_BUDGET_MS = 9000;
 
 export async function GET(req: NextRequest) {
   if (!isHealthAuthorized(process.env.CONTACT_HEALTH_TOKEN, req.headers.get("x-health-token"))) {
@@ -32,8 +33,9 @@ export async function GET(req: NextRequest) {
   // gratuita, que Upstash archiva tras días sin uso (así se cayó el formulario
   // en 2026). Es una escritura y no un PING porque, según informes públicos, el
   // PING no cuenta como actividad; Upstash no documenta qué cuenta.
-  // Plazos: 3 s + 6 s, por debajo de los 10 s de la función. Acá cortar la
-  // espera está bien: es un chequeo, no un envío.
+  // Presupuesto compartido de 9 s (bajo los 10 s de la función): Upstash hasta
+  // 3 s y el SMTP usa el resto. Acá cortar la espera está bien: es un chequeo.
+  const startedAt = Date.now();
   try {
     const { url, token } = result.config.redis;
     await withDeadline(
@@ -47,7 +49,8 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    await withDeadline(createTransport(result.config).verify(), 6000, "smtp");
+    const remaining = HEALTH_BUDGET_MS - (Date.now() - startedAt);
+    await withDeadline(createTransport(result.config).verify(), remaining, "smtp");
     return NextResponse.json({ ok: true }, { status: 200, headers: NO_STORE });
   } catch (err) {
     logContactFailure("smtp", err);
