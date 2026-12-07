@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Ratelimit } from "@upstash/ratelimit";
 import { Redis } from "@upstash/redis";
-import nodemailer from "nodemailer";
 import { z } from "zod";
+
+import { readContactConfig } from "@/lib/contact/config";
+import { logContactFailure, logIncompleteConfig, type ContactStage } from "@/lib/contact/log";
+import { createTransport } from "@/lib/contact/transport";
 
 const contactSchema = z.object({
   nombre: z.string().min(2, "El nombre debe tener al menos 2 caracteres"),
@@ -18,37 +21,20 @@ export type ContactResponse =
   | { ok: true; message: string }
   | { ok: false; error: string; fields?: Record<string, string> };
 
-// Transporte SMTP (SiteGround). Los valores se cargan por env, scopeados por
-// contexto en Netlify (prod vs staging). Puerto 465 = SSL implícito (secure),
-// 587 = STARTTLS. Se instancia por request (serverless, sin estado compartido).
-function getTransport() {
-  const port = Number(process.env.SMTP_PORT ?? 465);
-  return nodemailer.createTransport({
-    host: process.env.SMTP_HOST,
-    port,
-    secure: port === 465,
-    auth: {
-      user: process.env.SMTP_USER,
-      pass: process.env.SMTP_PASS,
-    },
-  });
-}
+const INTERNAL_ERROR = "Error interno del servidor. Intenta más tarde.";
 
-// Destino interno del formulario y remitente. El `from` DEBE coincidir con el
-// buzón autenticado (SMTP_USER) o SiteGround rechaza el envío.
-const CONTACT_INBOX = "contact@noatechsolutions.com";
 
-function getRatelimitByIp() {
+function getRatelimitByIp(redis: Redis) {
   return new Ratelimit({
-    redis: Redis.fromEnv(),
+    redis,
     limiter: Ratelimit.slidingWindow(3, "24h"),
     prefix: "contact:ip",
   });
 }
 
-function getRatelimitByEmail() {
+function getRatelimitByEmail(redis: Redis) {
   return new Ratelimit({
-    redis: Redis.fromEnv(),
+    redis,
     limiter: Ratelimit.slidingWindow(2, "24h"),
     prefix: "contact:email",
   });
@@ -63,6 +49,7 @@ function getClientIp(req: NextRequest): string {
 }
 
 export async function POST(req: NextRequest) {
+  let stage: ContactStage = "parse";
   try {
     const body = await req.json();
 
@@ -79,10 +66,24 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // La configuración se valida antes de gastar cupo o intentar enviar. Si
+    // falta algo, el log dice QUÉ falta (solo nombres) en vez de un 500 mudo.
+    const result = readContactConfig(process.env);
+    if (!result.ok) {
+      logIncompleteConfig(result.missing);
+      return NextResponse.json<ContactResponse>(
+        { ok: false, error: INTERNAL_ERROR },
+        { status: 503 },
+      );
+    }
+    const { config } = result;
+
     const { nombre, email, mensaje } = parsed.data;
     const ip = getClientIp(req);
 
-    const ipLimit = await getRatelimitByIp().limit(ip);
+    stage = "ratelimit";
+    const redis = new Redis({ url: config.redis.url, token: config.redis.token });
+    const ipLimit = await getRatelimitByIp(redis).limit(ip);
     if (!ipLimit.success) {
       return NextResponse.json<ContactResponse>(
         { ok: false, error: "Demasiados mensajes. Intenta de nuevo en 24 horas." },
@@ -90,7 +91,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const emailLimit = await getRatelimitByEmail().limit(email.toLowerCase());
+    const emailLimit = await getRatelimitByEmail(redis).limit(email.toLowerCase());
     if (!emailLimit.success) {
       return NextResponse.json<ContactResponse>(
         { ok: false, error: "Ya recibimos tu mensaje recientemente. Esperá unas horas." },
@@ -98,12 +99,15 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const transport = getTransport();
-    const from = `NoaTechSolutions <${process.env.SMTP_USER}>`;
+    const transport = createTransport(config);
+    const { from } = config;
 
+    // El aviso interno es lo que importa: si falla, el mensaje se perdió y el
+    // visitante tiene que saberlo (500).
+    stage = "aviso";
     await transport.sendMail({
       from,
-      to: CONTACT_INBOX,
+      to: config.inbox,
       subject: `Nuevo contacto: ${nombre}`,
       replyTo: email,
       text: [
@@ -115,26 +119,34 @@ export async function POST(req: NextRequest) {
       ].join("\n"),
     });
 
-    await transport.sendMail({
-      from,
-      to: email,
-      subject: "Recibimos tu mensaje — NoaTechSolutions",
-      text: [
-        `Hola ${nombre},`,
-        "",
-        "Recibimos tu mensaje y te responderemos lo antes posible.",
-        "",
-        "— El equipo de NoaTechSolutions",
-      ].join("\n"),
-    });
+    // La confirmación al visitante es cortesía: si falla, el mensaje YA llegó
+    // al buzón, así que se loguea y se responde OK (no se le pide que reenvíe).
+    stage = "confirmacion";
+    try {
+      await transport.sendMail({
+        from,
+        to: email,
+        subject: "Recibimos tu mensaje — NoaTechSolutions",
+        text: [
+          `Hola ${nombre},`,
+          "",
+          "Recibimos tu mensaje y te responderemos lo antes posible.",
+          "",
+          "— El equipo de NoaTechSolutions",
+        ].join("\n"),
+      });
+    } catch (err) {
+      logContactFailure("confirmacion", err);
+    }
 
     return NextResponse.json<ContactResponse>(
       { ok: true, message: "Mensaje enviado. Revisa tu email para la confirmación." },
       { status: 200 },
     );
-  } catch {
+  } catch (err) {
+    logContactFailure(stage, err);
     return NextResponse.json<ContactResponse>(
-      { ok: false, error: "Error interno del servidor. Intenta más tarde." },
+      { ok: false, error: INTERNAL_ERROR },
       { status: 500 },
     );
   }
