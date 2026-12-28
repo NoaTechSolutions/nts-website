@@ -4,6 +4,7 @@ import type { MouseEvent as ReactMouseEvent } from "react";
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
+import { useLanguage } from "../language-provider";
 import { Mail, Phone, MapPin, Instagram, Facebook } from "lucide-react";
 import {
   TextHoverEffect,
@@ -85,6 +86,7 @@ const socialLinks = [
 ];
 
 export function FooterSection() {
+  const { locale } = useLanguage();
   // Spotlight blanco (fondo dark), mismo sistema que los CTAs.
   const footerRef = useRef<HTMLElement>(null);
   const rafRef = useRef(0);
@@ -219,6 +221,13 @@ export function FooterSection() {
           <p className="text-center text-gray-400 text-xs">
             © 2026 NoaTechSolutions. Todos los derechos reservados.
           </p>
+          {/* Área tocable de 44px (min-h/min-w) como los links sociales. */}
+          <Link
+            href="/privacidad"
+            className="inline-flex min-h-11 min-w-11 items-center justify-center hover:text-[#ff9900] transition-colors text-xs text-gray-400"
+          >
+            {locale === "en" ? "Privacy" : "Privacidad"}
+          </Link>
         </div>
       </div>
 
