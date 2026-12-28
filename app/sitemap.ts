@@ -9,6 +9,7 @@ const BASE_URL = "https://noatechsolutions.com";
  *   /                      → home (contenido completo)          priority 1.0
  *   /servicios/diseno-web  → landing de servicio completa       priority 0.9
  *   /portfolio             → grid de trabajos reales            priority 0.8
+ *   /privacidad            → política de privacidad (ES y EN)   priority 0.3
  *
  * EXCLUIDAS a propósito (NO indexar):
  *   /servicios, /nosotros, /contacto, /blog → son PlaceholderPage "Próximamente"
@@ -41,6 +42,12 @@ export default function sitemap(): MetadataRoute.Sitemap {
       lastModified: now,
       changeFrequency: "monthly",
       priority: 0.8,
+    },
+    {
+      url: `${BASE_URL}/privacidad`,
+      lastModified: now,
+      changeFrequency: "yearly",
+      priority: 0.3,
     },
   ];
 }
